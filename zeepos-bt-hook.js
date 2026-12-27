@@ -8,6 +8,14 @@
 (function (global) {
   "use strict";
 
+  if (global.__ZEEPOS_HOOK_INSTALLED__) {
+    if (global.ZeeposBtBridge && typeof global.ZeeposBtBridge.syncWebBluetoothBanners === "function") {
+      global.ZeeposBtBridge.syncWebBluetoothBanners();
+    }
+    return;
+  }
+  global.__ZEEPOS_HOOK_INSTALLED__ = true;
+
   const ZEEPOS_MENU_PRODUCTS = [
     { id: "nasgor", name: "Nasi Goreng Spesial", price: 25000, category: "Makanan" },
     { id: "mieayam", name: "Mie Ayam Bakso", price: 20000, category: "Makanan" },

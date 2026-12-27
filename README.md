@@ -26,9 +26,10 @@ Aplikasi Android WebView + Native Bluetooth RFCOMM Bridge (`com.zeepos.btbridge`
      {"invoice_no":"INV-20261227-001","cashier":"Kasir 1","items":[{"name":"Nasi Goreng Spesial","qty":1,"price":25000}],"total":25000}
      ```
 
-3. **Integrasi & Patch Frontend Web ZEEPOS (`zeepos-bt-hook.js`)**
-   - Sisipkan `<script src="/zeepos-bt-hook.js"></script>` di frontend web ZEEPOS (sebelum script aplikasi utama).
-   - Saat dijalankan di dalam APK, `MainActivity.kt` menyuntikkan `window.__IS_ZEEPOS_APK__ = true` dan memanggil `window.onAndroidBtReady()` setelah halaman selesai dimuat.
+3. **Integrasi & Injection Otomatis Frontend Web ZEEPOS (`zeepos-bt-hook.js`)**
+   - File `app/src/main/assets/zeepos-bt-hook.js` otomatis di-inject secara idempoten (`window.__ZEEPOS_HOOK_INSTALLED__`) oleh `MainActivity.kt` pada `onPageCommitVisible` dan `onPageFinished`, bersama `window.__IS_ZEEPOS_APK__ = true` dan `window.onAndroidBtReady()`.
+   - Jika halaman web ZEEPOS sudah menyertakan `<script src="/zeepos-bt-hook.js"></script>`, guard `window.__ZEEPOS_HOOK_INSTALLED__` mencegah eksekusi ganda.
+   - Jika browser/WebView menahan halaman lama karena **Service Worker** atau **cache HTTP agresif**, buka tombol **URL** -> **Reload Bersih (Hapus Cache & Service Worker)** untuk menghapus cache WebView, unregister Service Worker, dan memuat ulang halaman tanpa cache.
    - Pastikan logic cek dukungan Bluetooth & tombol cetak di frontend ZEEPOS diubah agar **memprioritaskan `window.AndroidBT`** dan **tidak memblokir cetak saat `navigator.bluetooth` kosong**:
 
    ```js

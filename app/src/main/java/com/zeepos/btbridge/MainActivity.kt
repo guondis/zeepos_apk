@@ -15,6 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -37,6 +38,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cartAdapter: CartItemAdapter
 
     private var isPosMode = false
+
+    private val zeeposHookScript: String by lazy {
+        try {
+            assets.open(HOOK_ASSET_FILE).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Exception) {
+            ""
+        }
+    }
 
     private val bluetoothPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -123,13 +132,14 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
-                    injectAndroidBtReadyFlag(view)
+                    injectAndroidBtHook(view)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     binding.webProgressBar.visibility = View.GONE
-                    injectAndroidBtReadyFlag(view)
+                    view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT
+                    injectAndroidBtHook(view)
                 }
 
                 override fun onReceivedError(
@@ -150,19 +160,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectAndroidBtReadyFlag(view: WebView?) {
-        view?.evaluateJavascript(
-            """
-            (function() {
-                window.__IS_ZEEPOS_APK__ = true;
-                if (typeof window.onAndroidBtReady === 'function') {
-                    window.onAndroidBtReady();
-                }
-                window.dispatchEvent(new CustomEvent('androidbt:ready'));
-            })();
-            """.trimIndent(),
-            null
-        )
+    private fun injectAndroidBtHook(view: WebView?) {
+        if (view == null) return
+        val script = buildString {
+            append("(function() {\n")
+            append("  window.__IS_ZEEPOS_APK__ = true;\n")
+            append("  if (!window.__ZEEPOS_HOOK_INSTALLED__) {\n")
+            if (zeeposHookScript.isNotBlank()) {
+                append(zeeposHookScript)
+                append("\n")
+            }
+            append("    window.__ZEEPOS_HOOK_INSTALLED__ = true;\n")
+            append("  }\n")
+            append("  if (typeof window.onAndroidBtReady === 'function') {\n")
+            append("    window.onAndroidBtReady();\n")
+            append("  }\n")
+            append("  window.dispatchEvent(new CustomEvent('androidbt:ready'));\n")
+            append("})();")
+        }
+        view.evaluateJavascript(script, null)
     }
 
     private fun setupPosUi() {
@@ -314,10 +330,11 @@ class MainActivity : AppCompatActivity() {
     private fun showUrlConfigDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_url_config, null)
         val etUrl = dialogView.findViewById<EditText>(R.id.etTunnelUrl)
+        val btnCleanReload = dialogView.findViewById<Button>(R.id.btnCleanReload)
         etUrl.setText(getSavedTunnelUrl())
         etUrl.setSelection(etUrl.text.length)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Pengaturan URL Tunnel")
             .setView(dialogView)
             .setPositiveButton("Simpan & Reload") { _, _ ->
@@ -341,7 +358,45 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Kembali ke URL default", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Batal", null)
-            .show()
+            .create()
+
+        btnCleanReload.setOnClickListener {
+            val rawUrl = etUrl.text?.toString()?.trim().orEmpty()
+            val normalized = normalizeUrl(rawUrl).ifEmpty { getSavedTunnelUrl() }
+            saveTunnelUrl(normalized)
+            dialog.dismiss()
+            performCleanReload(normalized)
+            Toast.makeText(this, "Cache & Service Worker dibersihkan, memuat ulang...", Toast.LENGTH_SHORT).show()
+        }
+
+        dialog.show()
+    }
+
+    private fun performCleanReload(url: String) {
+        showWebMode()
+        binding.webErrorBanner.visibility = View.GONE
+        binding.webView.clearCache(true)
+        binding.webView.evaluateJavascript(
+            """
+            (function() {
+                try {
+                    if ('serviceWorker' in navigator) {
+                        navigator.serviceWorker.getRegistrations().then(function(regs) {
+                            regs.forEach(function(r) { r.unregister(); });
+                        });
+                    }
+                    if ('caches' in window) {
+                        caches.keys().then(function(keys) {
+                            keys.forEach(function(k) { caches.delete(k); });
+                        });
+                    }
+                } catch (e) {}
+            })();
+            """.trimIndent()
+        ) {
+            binding.webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            binding.webView.loadUrl(url)
+        }
     }
 
     private fun normalizeUrl(input: String): String {
@@ -413,6 +468,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "zeepos_prefs"
         private const val KEY_TUNNEL_URL = "tunnel_url"
+        private const val HOOK_ASSET_FILE = "zeepos-bt-hook.js"
         const val DEFAULT_TUNNEL_URL =
             "https://securities-photographic-mere-managers.trycloudflare.com"
         private const val DEFAULT_INVOICE_NO = "INV-20261227-001"
