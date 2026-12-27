@@ -31,7 +31,6 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var btBridge: BtBridge
 
     private val cart = linkedMapOf<String, CartItem>()
     private lateinit var productAdapter: PosProductAdapter
@@ -58,7 +57,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         BtBridge.globalListener = ::onBtPrintStatus
-        btBridge = BtBridge(this)
 
         setupTopBar()
         setupWebView()
@@ -113,7 +111,7 @@ class MainActivity : AppCompatActivity() {
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
 
-            addJavascriptInterface(btBridge, "AndroidBT")
+            addJavascriptInterface(BtBridge(), "AndroidBT")
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -123,9 +121,15 @@ class MainActivity : AppCompatActivity() {
                     binding.webErrorBanner.visibility = View.GONE
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    injectAndroidBtReadyFlag(view)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     binding.webProgressBar.visibility = View.GONE
+                    injectAndroidBtReadyFlag(view)
                 }
 
                 override fun onReceivedError(
@@ -144,6 +148,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun injectAndroidBtReadyFlag(view: WebView?) {
+        view?.evaluateJavascript(
+            """
+            (function() {
+                window.__IS_ZEEPOS_APK__ = true;
+                if (typeof window.onAndroidBtReady === 'function') {
+                    window.onAndroidBtReady();
+                }
+                window.dispatchEvent(new CustomEvent('androidbt:ready'));
+            })();
+            """.trimIndent(),
+            null
+        )
     }
 
     private fun setupPosUi() {

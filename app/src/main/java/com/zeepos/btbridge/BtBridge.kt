@@ -35,7 +35,7 @@ class BtBridge(
     fun print(jsonPayload: String) {
         val trimmedPayload = jsonPayload.trim()
         if (trimmedPayload.isEmpty()) {
-            deliverResult("ERROR: Payload JSON kosong")
+            deliverResult("ERR: Payload JSON kosong")
             return
         }
 
@@ -48,22 +48,22 @@ class BtBridge(
     @SuppressLint("MissingPermission")
     private fun sendOverBluetooth(payload: String): String {
         if (!hasConnectPermission()) {
-            return "ERROR: Izin Bluetooth (BLUETOOTH_CONNECT) belum diberikan"
+            return "ERR: Izin Bluetooth (BLUETOOTH_CONNECT) belum diberikan"
         }
 
         val bluetoothManager =
             context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter: BluetoothAdapter = bluetoothManager?.adapter
-            ?: return "ERROR: Perangkat tidak mendukung Bluetooth"
+            ?: return "ERR: Perangkat tidak mendukung Bluetooth"
 
         if (!adapter.isEnabled) {
-            return "ERROR: Bluetooth tidak aktif"
+            return "ERR: Bluetooth tidak aktif"
         }
 
         val bondedDevices = try {
             adapter.bondedDevices
         } catch (se: SecurityException) {
-            return "ERROR: Akses perangkat Bluetooth ditolak (${se.message})"
+            return "ERR: Akses perangkat Bluetooth ditolak (${se.message})"
         }
 
         val targetDevice: BluetoothDevice = bondedDevices
@@ -71,7 +71,7 @@ class BtBridge(
             ?: bondedDevices?.firstOrNull {
                 it.name?.equals(TARGET_DEVICE_NAME, ignoreCase = true) == true
             }
-            ?: return "ERROR: Perangkat '$TARGET_DEVICE_NAME' belum di-pair"
+            ?: return "ERR: Perangkat '$TARGET_DEVICE_NAME' belum di-pair"
 
         cancelDiscoveryIfPermitted(adapter)
 
@@ -88,13 +88,13 @@ class BtBridge(
             reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
             val firstLine = reader.readLine()?.trim()
             if (firstLine.isNullOrEmpty()) {
-                "ERROR: Tidak ada balasan dari '$TARGET_DEVICE_NAME'"
+                "ERR: Tidak ada balasan dari '$TARGET_DEVICE_NAME'"
             } else {
                 firstLine
             }
         } catch (e: Exception) {
             val msg = e.message ?: e.javaClass.simpleName
-            "ERROR: Gagal cetak ke '$TARGET_DEVICE_NAME' ($msg)"
+            "ERR: Gagal cetak ke '$TARGET_DEVICE_NAME' ($msg)"
         } finally {
             try {
                 reader?.close()

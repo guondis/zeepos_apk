@@ -27,9 +27,127 @@
     "0000ffe1-0000-1000-8000-00805f9b34fb"
   ];
 
+  const readyListeners = [];
+
   function hasAndroidBridge() {
     return Boolean(global.AndroidBT && typeof global.AndroidBT.print === "function");
   }
+
+  function isZeeposApk() {
+    return Boolean(global.__IS_ZEEPOS_APK__ || hasAndroidBridge());
+  }
+
+  function isBluetoothSupported() {
+    return hasAndroidBridge() || Boolean(global.navigator && global.navigator.bluetooth);
+  }
+
+  function getConnectionStatus() {
+    if (hasAndroidBridge()) {
+      return {
+        supported: true,
+        connected: true,
+        mode: "android-rfcomm",
+        target: "office-01",
+        label: "Siap cetak via AndroidBT (office-01)"
+      };
+    }
+    if (global.navigator && global.navigator.bluetooth) {
+      return {
+        supported: true,
+        connected: false,
+        mode: "web-bluetooth",
+        target: "BLE",
+        label: "Web Bluetooth tersedia"
+      };
+    }
+    return {
+      supported: false,
+      connected: false,
+      mode: "none",
+      target: null,
+      label: "Browser tidak mendukung Web Bluetooth"
+    };
+  }
+
+  /**
+   * Sembunyikan banner peringatan Web Bluetooth bawaan halaman web jika
+   * berjalan di dalam ZEEPOS BT APK (window.AndroidBT tersedia).
+   */
+  function syncWebBluetoothBanners() {
+    if (!hasAndroidBridge() || !global.document) return false;
+
+    const bannerSelectors = [
+      "[data-bt-unsupported-banner]",
+      "[data-bt-queue-banner]",
+      ".bt-unsupported-banner",
+      ".web-bluetooth-warning"
+    ];
+
+    bannerSelectors.forEach(function (selector) {
+      const nodes = global.document.querySelectorAll(selector);
+      nodes.forEach(function (el) {
+        el.style.display = "none";
+      });
+    });
+
+    // Fallback text-based hiding for static banners in ZEEPOS frontend
+    const candidates = global.document.querySelectorAll("div, p, span, section, aside");
+    candidates.forEach(function (el) {
+      if (el.children.length > 3) return;
+      const text = (el.textContent || "").trim();
+      if (!text) return;
+      if (
+        text.indexOf("Bluetooth tidak didukung") !== -1 ||
+        text.indexOf("Browser tidak mendukung Web Bluetooth") !== -1 ||
+        text.indexOf("Antrean BT: Bluetooth belum terhubung") !== -1
+      ) {
+        el.style.display = "none";
+      }
+    });
+
+    return true;
+  }
+
+  function onReady(callback) {
+    if (typeof callback !== "function") return;
+    if (hasAndroidBridge()) {
+      callback(getConnectionStatus());
+    }
+    readyListeners.push(callback);
+  }
+
+  function notifyReady() {
+    syncWebBluetoothBanners();
+    const status = getConnectionStatus();
+    readyListeners.forEach(function (cb) {
+      try {
+        cb(status);
+      } catch (err) {
+        console.error("Error in ZeeposBtBridge onReady callback:", err);
+      }
+    });
+  }
+
+  const prevOnAndroidBtReady = global.onAndroidBtReady;
+  global.onAndroidBtReady = function () {
+    if (typeof prevOnAndroidBtReady === "function") {
+      try {
+        prevOnAndroidBtReady();
+      } catch (err) {
+        console.error("Error in previous onAndroidBtReady:", err);
+      }
+    }
+    notifyReady();
+  };
+
+  if (global.document) {
+    if (global.document.readyState === "loading") {
+      global.document.addEventListener("DOMContentLoaded", syncWebBluetoothBanners);
+    } else {
+      syncWebBluetoothBanners();
+    }
+  }
+  global.addEventListener("androidbt:ready", notifyReady);
 
   function normalizePayload(payload) {
     const items = Array.isArray(payload && payload.items)
@@ -56,8 +174,9 @@
 
   /**
    * Kirim payload cetak struk.
-   * 1) Jika `window.AndroidBT.print` tersedia, pakai Native Bluetooth RFCOMM bridge.
-   * 2) Jika tidak, fallback ke Web Bluetooth API (`navigator.bluetooth`).
+   * 1) Prioritas utama: jika `window.AndroidBT.print` tersedia, pakai Native Bluetooth RFCOMM
+   *    dan JANGAN blokir walau `navigator.bluetooth` tidak ada.
+   * 2) Jika `window.AndroidBT` tidak tersedia, fallback ke Web Bluetooth API.
    */
   function printViaBridgeOrWebBT(rawPayload, timeoutMs) {
     const payload = normalizePayload(rawPayload);
@@ -73,7 +192,7 @@
           if (settled) return;
           settled = true;
           global.onBtPrintResult = previousHandler;
-          reject(new Error("Timeout menunggu balasan dari AndroidBT"));
+          reject(new Error("ERR: Timeout menunggu balasan dari AndroidBT"));
         }, limit);
 
         global.onBtPrintResult = function (status) {
@@ -90,11 +209,11 @@
           clearTimeout(timer);
           global.onBtPrintResult = previousHandler;
 
-          const text = String(status || "");
+          const text = String(status || "").trim();
           if (text.toUpperCase().startsWith("OK")) {
             resolve(text);
           } else {
-            reject(new Error(text || "Gagal mencetak via AndroidBT"));
+            reject(new Error(text || "ERR: Gagal mencetak via AndroidBT"));
           }
         };
 
@@ -115,7 +234,7 @@
   async function printViaWebBluetooth(jsonString) {
     if (!global.navigator || !global.navigator.bluetooth) {
       throw new Error(
-        "window.AndroidBT tidak tersedia dan browser tidak mendukung Web Bluetooth"
+        "ERR: window.AndroidBT tidak tersedia dan browser tidak mendukung Web Bluetooth"
       );
     }
 
@@ -143,7 +262,7 @@
     }
 
     if (!writeChar) {
-      throw new Error("Characteristic write Web Bluetooth tidak ditemukan pada perangkat");
+      throw new Error("ERR: Characteristic write Web Bluetooth tidak ditemukan pada perangkat");
     }
 
     const encoder = new TextEncoder();
@@ -246,6 +365,11 @@
   global.ZeeposBtBridge = {
     products: ZEEPOS_MENU_PRODUCTS,
     hasAndroidBridge: hasAndroidBridge,
+    isZeeposApk: isZeeposApk,
+    isBluetoothSupported: isBluetoothSupported,
+    getConnectionStatus: getConnectionStatus,
+    syncWebBluetoothBanners: syncWebBluetoothBanners,
+    onReady: onReady,
     print: printViaBridgeOrWebBT,
     createCartHelper: createCartHelper
   };

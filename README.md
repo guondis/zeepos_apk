@@ -26,9 +26,45 @@ Aplikasi Android WebView + Native Bluetooth RFCOMM Bridge (`com.zeepos.btbridge`
      {"invoice_no":"INV-20261227-001","cashier":"Kasir 1","items":[{"name":"Nasi Goreng Spesial","qty":1,"price":25000}],"total":25000}
      ```
 
-3. **Integrasi Frontend Web (`zeepos-bt-hook.js`)**
-   - Sisipkan `<script src="/zeepos-bt-hook.js"></script>` di frontend web ZEEPOS.
-   - Gunakan `window.ZeeposBtBridge.print(payload)` — otomatis memakai `window.AndroidBT.print(JSON.stringify(payload))` saat berjalan di APK, dan fallback ke Web Bluetooth saat dibuka di browser biasa.
+3. **Integrasi & Patch Frontend Web ZEEPOS (`zeepos-bt-hook.js`)**
+   - Sisipkan `<script src="/zeepos-bt-hook.js"></script>` di frontend web ZEEPOS (sebelum script aplikasi utama).
+   - Saat dijalankan di dalam APK, `MainActivity.kt` menyuntikkan `window.__IS_ZEEPOS_APK__ = true` dan memanggil `window.onAndroidBtReady()` setelah halaman selesai dimuat.
+   - Pastikan logic cek dukungan Bluetooth & tombol cetak di frontend ZEEPOS diubah agar **memprioritaskan `window.AndroidBT`** dan **tidak memblokir cetak saat `navigator.bluetooth` kosong**:
+
+   ```js
+   // 1) Cek dukungan Bluetooth (jangan hanya cek navigator.bluetooth)
+   const hasAndroidBT = Boolean(window.AndroidBT && typeof window.AndroidBT.print === "function");
+   const isApk = Boolean(window.__IS_ZEEPOS_APK__ || hasAndroidBT);
+   const isBtSupported = isApk || Boolean(navigator.bluetooth);
+
+   // Sembunyikan banner "Bluetooth tidak didukung" / "Antrean BT: Bluetooth belum terhubung" saat isApk === true
+   function refreshBtBanner() {
+     const bannerUnsupported = document.getElementById("bt-unsupported-banner");
+     const bannerQueue = document.getElementById("bt-queue-banner");
+     if (window.__IS_ZEEPOS_APK__ || window.AndroidBT) {
+       if (bannerUnsupported) bannerUnsupported.style.display = "none";
+       if (bannerQueue) bannerQueue.textContent = "Bluetooth APK siap (office-01)";
+     }
+   }
+   window.onAndroidBtReady = refreshBtBanner;
+   document.addEventListener("DOMContentLoaded", refreshBtBanner);
+
+   // 2) Fungsi cetak: prioritas AndroidBT sebelum Web Bluetooth
+   async function printReceipt(payload) {
+     if (window.ZeeposBtBridge) {
+       return await window.ZeeposBtBridge.print(payload);
+     }
+     if (window.AndroidBT && typeof window.AndroidBT.print === "function") {
+       return new Promise((resolve, reject) => {
+         window.onBtPrintResult = (status) => {
+           String(status).startsWith("OK") ? resolve(status) : reject(new Error(status));
+         };
+         window.AndroidBT.print(JSON.stringify(payload));
+       });
+     }
+     // Fallback ke Web Bluetooth jika dibuka di browser desktop
+   }
+   ```
 
 ## Build APK via GitHub Actions
 
