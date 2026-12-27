@@ -1,0 +1,402 @@
+package com.zeepos.btbridge
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.zeepos.btbridge.databinding.ActivityMainBinding
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var btBridge: BtBridge
+
+    private val cart = linkedMapOf<String, CartItem>()
+    private lateinit var productAdapter: PosProductAdapter
+    private lateinit var cartAdapter: CartItemAdapter
+
+    private var isPosMode = false
+
+    private val bluetoothPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = results.values.all { it }
+        if (!allGranted) {
+            Toast.makeText(
+                this,
+                "Izin Bluetooth dibutuhkan untuk mencetak ke office-01",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        BtBridge.globalListener = ::onBtPrintStatus
+        btBridge = BtBridge(this)
+
+        setupTopBar()
+        setupWebView()
+        setupPosUi()
+        setupBackNavigation()
+
+        requestBluetoothPermissionsIfNeeded()
+
+        val initialUrl = getSavedTunnelUrl()
+        binding.webView.loadUrl(initialUrl)
+        showWebMode()
+    }
+
+    override fun onDestroy() {
+        BtBridge.globalListener = null
+        binding.webView.apply {
+            stopLoading()
+            removeJavascriptInterface("AndroidBT")
+            destroy()
+        }
+        super.onDestroy()
+    }
+
+    private fun setupTopBar() {
+        binding.btnUrlConfig.setOnClickListener {
+            showUrlConfigDialog()
+        }
+        binding.btnTogglePos.setOnClickListener {
+            if (isPosMode) {
+                showWebMode()
+            } else {
+                showPosMode()
+            }
+        }
+        binding.btnBannerOpenPos.setOnClickListener {
+            showPosMode()
+        }
+        binding.btnBannerRetry.setOnClickListener {
+            binding.webErrorBanner.visibility = View.GONE
+            binding.webView.loadUrl(getSavedTunnelUrl())
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView() {
+        binding.webView.apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+
+            addJavascriptInterface(btBridge, "AndroidBT")
+
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    binding.webProgressBar.visibility = View.VISIBLE
+                    binding.webErrorBanner.visibility = View.GONE
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    binding.webProgressBar.visibility = View.GONE
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        binding.webProgressBar.visibility = View.GONE
+                        val reason = error?.description?.toString() ?: "Server tunnel tidak terjangkau"
+                        binding.tvWebErrorDetail.text =
+                            "Gagal memuat tunnel ($reason). Gunakan Menu/POS offline atau ubah URL."
+                        binding.webErrorBanner.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setupPosUi() {
+        binding.etInvoiceNo.setText(DEFAULT_INVOICE_NO)
+        binding.etCashier.setText(DEFAULT_CASHIER)
+
+        productAdapter = PosProductAdapter(
+            products = PosCatalog.products,
+            getQty = { productId -> cart[productId]?.qty ?: 0 },
+            onAdd = { product -> addProductToCart(product) },
+            onDecrement = { product -> decrementProductFromCart(product) }
+        )
+
+        cartAdapter = CartItemAdapter(
+            onAdd = { product -> addProductToCart(product) },
+            onDecrement = { product -> decrementProductFromCart(product) }
+        )
+
+        binding.rvProducts.apply {
+            layoutManager = GridLayoutManager(this@MainActivity, 2)
+            adapter = productAdapter
+            isNestedScrollingEnabled = false
+        }
+
+        binding.rvCartItems.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = cartAdapter
+            isNestedScrollingEnabled = false
+        }
+
+        binding.btnClearCart.setOnClickListener {
+            cart.clear()
+            refreshCartSummary()
+            Toast.makeText(this, "Keranjang dikosongkan", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnPrintBt.setOnClickListener {
+            printPosOrder()
+        }
+
+        refreshCartSummary()
+    }
+
+    private fun addProductToCart(product: PosProduct) {
+        val existing = cart[product.id]
+        if (existing == null) {
+            cart[product.id] = CartItem(product, 1)
+        } else {
+            existing.qty += 1
+        }
+        refreshCartSummary()
+    }
+
+    private fun decrementProductFromCart(product: PosProduct) {
+        val existing = cart[product.id] ?: return
+        if (existing.qty <= 1) {
+            cart.remove(product.id)
+        } else {
+            existing.qty -= 1
+        }
+        refreshCartSummary()
+    }
+
+    private fun refreshCartSummary() {
+        val itemsList = cart.values.toList()
+        val subtotal = itemsList.sumOf { it.subtotal }
+        val totalQty = itemsList.sumOf { it.qty }
+
+        productAdapter.notifyDataSetChanged()
+        cartAdapter.submitList(itemsList)
+
+        binding.tvEmptyCart.visibility = if (itemsList.isEmpty()) View.VISIBLE else View.GONE
+        binding.rvCartItems.visibility = if (itemsList.isEmpty()) View.GONE else View.VISIBLE
+
+        binding.tvCartCount.text = "$totalQty item"
+        binding.tvSubtotalValue.text = PosCatalog.formatRupiah(subtotal)
+        binding.tvTotalValue.text = PosCatalog.formatRupiah(subtotal)
+    }
+
+    private fun printPosOrder() {
+        if (cart.isEmpty()) {
+            Toast.makeText(this, "Pilih produk terlebih dahulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (!hasBluetoothPermissions()) {
+            requestBluetoothPermissionsIfNeeded()
+            Toast.makeText(
+                this,
+                "Berikan izin Bluetooth lalu tekan Cetak kembali",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val invoiceNo = binding.etInvoiceNo.text?.toString()?.trim().orEmpty()
+            .ifEmpty { DEFAULT_INVOICE_NO }
+        val cashier = binding.etCashier.text?.toString()?.trim().orEmpty()
+            .ifEmpty { DEFAULT_CASHIER }
+
+        val itemsArray = JSONArray()
+        var total = 0
+        for (cartItem in cart.values) {
+            val itemObj = JSONObject().apply {
+                put("name", cartItem.product.name)
+                put("qty", cartItem.qty)
+                put("price", cartItem.product.price)
+            }
+            itemsArray.put(itemObj)
+            total += cartItem.subtotal
+        }
+
+        val payloadJson = JSONObject().apply {
+            put("invoice_no", invoiceNo)
+            put("cashier", cashier)
+            put("items", itemsArray)
+            put("total", total)
+        }.toString()
+
+        binding.tvBtStatus.text = "Status: Mengirim ke ${BtBridge.TARGET_DEVICE_NAME}..."
+        BtBridge().print(payloadJson)
+    }
+
+    private fun onBtPrintStatus(status: String) {
+        binding.tvBtStatus.text = "Status: $status"
+        val quotedStatus = JSONObject.quote(status)
+        binding.webView.evaluateJavascript(
+            "if (typeof window.onBtPrintResult === 'function') { window.onBtPrintResult($quotedStatus); }",
+            null
+        )
+    }
+
+    private fun showWebMode() {
+        isPosMode = false
+        binding.webContainer.visibility = View.VISIBLE
+        binding.posContainer.visibility = View.GONE
+        binding.tvModeBadge.text = "WEB"
+        binding.btnTogglePos.text = "Menu/POS"
+    }
+
+    private fun showPosMode() {
+        isPosMode = true
+        binding.webContainer.visibility = View.GONE
+        binding.posContainer.visibility = View.VISIBLE
+        binding.tvModeBadge.text = "POS"
+        binding.btnTogglePos.text = "Web/POS"
+    }
+
+    private fun showUrlConfigDialog() {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_url_config, null)
+        val etUrl = dialogView.findViewById<EditText>(R.id.etTunnelUrl)
+        etUrl.setText(getSavedTunnelUrl())
+        etUrl.setSelection(etUrl.text.length)
+
+        AlertDialog.Builder(this)
+            .setTitle("Pengaturan URL Tunnel")
+            .setView(dialogView)
+            .setPositiveButton("Simpan & Reload") { _, _ ->
+                val rawUrl = etUrl.text?.toString()?.trim().orEmpty()
+                val normalized = normalizeUrl(rawUrl)
+                if (normalized.isEmpty()) {
+                    Toast.makeText(this, "URL tidak boleh kosong", Toast.LENGTH_SHORT).show()
+                } else {
+                    saveTunnelUrl(normalized)
+                    showWebMode()
+                    binding.webErrorBanner.visibility = View.GONE
+                    binding.webView.loadUrl(normalized)
+                    Toast.makeText(this, "URL disimpan & dimuat ulang", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNeutralButton("Default") { _, _ ->
+                saveTunnelUrl(DEFAULT_TUNNEL_URL)
+                showWebMode()
+                binding.webErrorBanner.visibility = View.GONE
+                binding.webView.loadUrl(DEFAULT_TUNNEL_URL)
+                Toast.makeText(this, "Kembali ke URL default", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun normalizeUrl(input: String): String {
+        if (input.isBlank()) return ""
+        return if (input.startsWith("http://", ignoreCase = true) ||
+            input.startsWith("https://", ignoreCase = true)
+        ) {
+            input
+        } else {
+            "https://$input"
+        }
+    }
+
+    private fun getSavedTunnelUrl(): String {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_TUNNEL_URL, DEFAULT_TUNNEL_URL) ?: DEFAULT_TUNNEL_URL
+    }
+
+    private fun saveTunnelUrl(url: String) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TUNNEL_URL, url)
+            .apply()
+    }
+
+    private fun hasBluetoothPermissions(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestBluetoothPermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val missing = arrayOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN
+            ).filter {
+                ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isNotEmpty()) {
+                bluetoothPermissionLauncher.launch(missing.toTypedArray())
+            }
+        }
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    isPosMode -> showWebMode()
+                    binding.webView.canGoBack() -> binding.webView.goBack()
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+    }
+
+    companion object {
+        private const val PREFS_NAME = "zeepos_prefs"
+        private const val KEY_TUNNEL_URL = "tunnel_url"
+        const val DEFAULT_TUNNEL_URL =
+            "https://securities-photographic-mere-managers.trycloudflare.com"
+        private const val DEFAULT_INVOICE_NO = "INV-20261227-001"
+        private const val DEFAULT_CASHIER = "Kasir 1"
+    }
+}
