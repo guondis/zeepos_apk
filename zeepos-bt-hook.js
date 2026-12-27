@@ -90,22 +90,59 @@
       });
     });
 
-    // Fallback text-based hiding for static banners in ZEEPOS frontend
+    // Fallback text-based hiding for static or SPA-rendered banners in ZEEPOS frontend
     const candidates = global.document.querySelectorAll("div, p, span, section, aside");
     candidates.forEach(function (el) {
-      if (el.children.length > 3) return;
+      if (el.id === "root" || el.id === "app" || el.tagName === "MAIN") return;
+      if (el.children.length > 6) return;
       const text = (el.textContent || "").trim();
-      if (!text) return;
-      if (
+      if (!text || text.length > 220) return;
+
+      const isUnsupportedBanner =
         text.indexOf("Bluetooth tidak didukung") !== -1 ||
-        text.indexOf("Browser tidak mendukung Web Bluetooth") !== -1 ||
-        text.indexOf("Antrean BT: Bluetooth belum terhubung") !== -1
-      ) {
-        el.style.display = "none";
+        text.indexOf("Browser tidak mendukung Web Bluetooth") !== -1;
+      const isQueueDisconnectedBanner =
+        text.indexOf("Antrean BT") !== -1 &&
+        (text.indexOf("belum terhubung") !== -1 || text.indexOf("tidak didukung") !== -1);
+
+      if (isUnsupportedBanner || isQueueDisconnectedBanner) {
+        const alertContainer = el.closest(
+          '[role="alert"], .alert, .banner, [data-bt-unsupported-banner], [data-bt-queue-banner]'
+        );
+        const target =
+          alertContainer &&
+          alertContainer.id !== "root" &&
+          alertContainer.id !== "app" &&
+          alertContainer.tagName !== "MAIN"
+            ? alertContainer
+            : el;
+        target.style.display = "none";
       }
     });
 
     return true;
+  }
+
+  let bannerObserverStarted = false;
+  function startBannerObserver() {
+    if (bannerObserverStarted || !hasAndroidBridge() || !global.document || !global.MutationObserver) {
+      return;
+    }
+    const rootTarget = global.document.body || global.document.documentElement;
+    if (!rootTarget) return;
+
+    bannerObserverStarted = true;
+    let scheduled = false;
+    const observer = new global.MutationObserver(function () {
+      if (scheduled) return;
+      scheduled = true;
+      const scheduleFn = global.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+      scheduleFn(function () {
+        scheduled = false;
+        syncWebBluetoothBanners();
+      });
+    });
+    observer.observe(rootTarget, { childList: true, subtree: true });
   }
 
   function onReady(callback) {
@@ -118,6 +155,7 @@
 
   function notifyReady() {
     syncWebBluetoothBanners();
+    startBannerObserver();
     const status = getConnectionStatus();
     readyListeners.forEach(function (cb) {
       try {
@@ -142,9 +180,13 @@
 
   if (global.document) {
     if (global.document.readyState === "loading") {
-      global.document.addEventListener("DOMContentLoaded", syncWebBluetoothBanners);
+      global.document.addEventListener("DOMContentLoaded", function () {
+        syncWebBluetoothBanners();
+        startBannerObserver();
+      });
     } else {
       syncWebBluetoothBanners();
+      startBannerObserver();
     }
   }
   global.addEventListener("androidbt:ready", notifyReady);
