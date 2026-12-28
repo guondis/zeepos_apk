@@ -4,7 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -17,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +31,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.zeepos.btbridge.databinding.ActivityMainBinding
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
@@ -38,11 +44,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var productAdapter: PosProductAdapter
     private lateinit var cartAdapter: CartItemAdapter
     private lateinit var transactionAdapter: TransactionAdapter
+    private lateinit var localPreviewAdapter: TransactionAdapter
 
     private lateinit var transactionStore: TransactionStore
     private lateinit var syncManager: TransactionSyncManager
 
-    private var isPosMode = false
+    private enum class ScreenMode { WEB, POS, LOCAL_DATA }
+    private var currentMode = ScreenMode.WEB
+    private var currentTxFilter: String = FILTER_ALL
 
     private val zeeposHookScript: String by lazy {
         try {
@@ -78,6 +87,7 @@ class MainActivity : AppCompatActivity() {
         setupTopBar()
         setupWebView()
         setupPosUi()
+        setupLocalDataUi()
         setupBackNavigation()
 
         requestBluetoothPermissionsIfNeeded()
@@ -100,11 +110,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTopBar() {
+        binding.btnToggleLocalData.setOnClickListener {
+            if (currentMode == ScreenMode.LOCAL_DATA) {
+                showWebMode()
+            } else {
+                showLocalDataMode()
+            }
+        }
         binding.btnUrlConfig.setOnClickListener {
             showUrlConfigDialog()
         }
         binding.btnTogglePos.setOnClickListener {
-            if (isPosMode) {
+            if (currentMode == ScreenMode.POS) {
                 showWebMode()
             } else {
                 showPosMode()
@@ -216,7 +233,13 @@ class MainActivity : AppCompatActivity() {
             onDecrement = { product -> decrementProductFromCart(product) }
         )
 
-        transactionAdapter = TransactionAdapter()
+        transactionAdapter = TransactionAdapter { tx ->
+            showTransactionDetailDialog(tx)
+        }
+
+        localPreviewAdapter = TransactionAdapter { tx ->
+            showTransactionDetailDialog(tx)
+        }
 
         binding.rvProducts.apply {
             layoutManager = GridLayoutManager(this@MainActivity, 2)
@@ -250,8 +273,58 @@ class MainActivity : AppCompatActivity() {
             syncAllPendingTransactions()
         }
 
+        binding.btnOpenLocalDataFromPos.setOnClickListener {
+            showLocalDataMode()
+        }
+
         refreshCartSummary()
         refreshTransactionsDashboard()
+    }
+
+    private fun setupLocalDataUi() {
+        binding.rvLocalPreviewTransactions.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = localPreviewAdapter
+        }
+
+        binding.btnLocalSyncAll.setOnClickListener {
+            syncAllPendingTransactions()
+        }
+
+        binding.btnFilterAll.setOnClickListener { setTransactionFilter(FILTER_ALL) }
+        binding.btnFilterPending.setOnClickListener { setTransactionFilter(TransactionStore.STATUS_PENDING) }
+        binding.btnFilterSynced.setOnClickListener { setTransactionFilter(TransactionStore.STATUS_SYNCED) }
+        binding.btnFilterFailed.setOnClickListener { setTransactionFilter(TransactionStore.STATUS_FAILED) }
+
+        updateFilterButtonStyles()
+    }
+
+    private fun setTransactionFilter(filter: String) {
+        currentTxFilter = filter
+        updateFilterButtonStyles()
+        refreshTransactionsDashboard()
+    }
+
+    private fun updateFilterButtonStyles() {
+        val buttons = listOf(
+            binding.btnFilterAll to FILTER_ALL,
+            binding.btnFilterPending to TransactionStore.STATUS_PENDING,
+            binding.btnFilterSynced to TransactionStore.STATUS_SYNCED,
+            binding.btnFilterFailed to TransactionStore.STATUS_FAILED
+        )
+        val activeBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_primary))
+        val inactiveBg = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
+        val inactiveText = ContextCompat.getColor(this, R.color.text_primary)
+
+        for ((button, value) in buttons) {
+            if (currentTxFilter == value) {
+                button.backgroundTintList = activeBg
+                button.setTextColor(Color.WHITE)
+            } else {
+                button.backgroundTintList = inactiveBg
+                button.setTextColor(inactiveText)
+            }
+        }
     }
 
     private fun addProductToCart(product: PosProduct) {
@@ -367,10 +440,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnSyncRetry.isEnabled = false
+        binding.btnLocalSyncAll.isEnabled = false
         binding.btnSyncRetry.text = "Menyinkronkan ($pendingCount)..."
+        binding.btnLocalSyncAll.text = "Menyinkronkan ($pendingCount)..."
         syncManager.syncAllPendingAsync(getSavedTunnelUrl()) { syncedCount, failedCount ->
             binding.btnSyncRetry.isEnabled = true
+            binding.btnLocalSyncAll.isEnabled = true
             binding.btnSyncRetry.text = "Sync Ulang"
+            binding.btnLocalSyncAll.text = "Sync Ulang Semua"
             refreshTransactionsDashboard()
             Toast.makeText(
                 this,
@@ -382,23 +459,137 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTransactionsDashboard() {
         val allTx = transactionStore.getAll()
-        val pendingCount = allTx.count {
+        val pendingOnly = allTx.filter { it.syncStatus == TransactionStore.STATUS_PENDING }
+        val pendingOrFailed = allTx.filter {
             it.syncStatus == TransactionStore.STATUS_PENDING ||
                 it.syncStatus == TransactionStore.STATUS_FAILED
         }
+        val pendingAmountSum = pendingOnly.sumOf { it.totalAmount }
 
         transactionAdapter.submitList(allTx)
         binding.tvEmptyTransactions.visibility = if (allTx.isEmpty()) View.VISIBLE else View.GONE
         binding.rvTransactions.visibility = if (allTx.isEmpty()) View.GONE else View.VISIBLE
         binding.tvPendingTxBadge.text =
-            if (pendingCount > 0) "$pendingCount menunggu sync" else "Semua tersinkron"
+            if (pendingOrFailed.isNotEmpty()) "${pendingOrFailed.size} menunggu sync"
+            else "Semua tersinkron"
         binding.btnSyncRetry.text =
-            if (pendingCount > 0) "Sync Ulang ($pendingCount)" else "Sync Ulang"
+            if (pendingOrFailed.isNotEmpty()) "Sync Ulang (${pendingOrFailed.size})"
+            else "Sync Ulang"
+
+        // Dedicated "Data Lokal / Preview Transaksi" page summary & filtered list
+        binding.tvLocalPendingCount.text = "${pendingOnly.size} transaksi"
+        binding.tvLocalPendingTotal.text = PosCatalog.formatRupiah(pendingAmountSum)
+        binding.btnLocalSyncAll.text =
+            if (pendingOrFailed.isNotEmpty()) "Sync Ulang Semua (${pendingOrFailed.size})"
+            else "Sync Ulang Semua"
+
+        val filtered = when (currentTxFilter) {
+            FILTER_ALL -> allTx
+            else -> allTx.filter { it.syncStatus == currentTxFilter }
+        }
+        localPreviewAdapter.submitList(filtered)
+        binding.tvLocalListEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+        binding.rvLocalPreviewTransactions.visibility =
+            if (filtered.isEmpty()) View.GONE else View.VISIBLE
 
         binding.webView.evaluateJavascript(
             "window.dispatchEvent(new CustomEvent('zeepos:store-updated'));",
             null
         )
+    }
+
+    private fun showTransactionDetailDialog(tx: LocalTransaction) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_transaction_detail, null)
+        val tvHeader = dialogView.findViewById<TextView>(R.id.tvDetailHeader)
+        val tvMeta = dialogView.findViewById<TextView>(R.id.tvDetailMeta)
+        val tvItems = dialogView.findViewById<TextView>(R.id.tvDetailItems)
+        val tvRawJson = dialogView.findViewById<TextView>(R.id.tvDetailRawJson)
+        val btnReprint = dialogView.findViewById<Button>(R.id.btnDetailReprint)
+        val btnResync = dialogView.findViewById<Button>(R.id.btnDetailResync)
+
+        val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
+        val parsedObj = try {
+            JSONObject(tx.payloadJson)
+        } catch (_: Exception) {
+            null
+        }
+
+        val paymentMethod = parsedObj?.let {
+            it.optString("payment_method")
+                .ifBlank { it.optString("paymentMethod") }
+                .ifBlank { it.optString("metode_bayar") }
+                .ifBlank { "Tunai / Tidak disebutkan" }
+        } ?: "Tidak disebutkan"
+
+        tvHeader.text = tx.invoiceNo
+        tvMeta.text = buildString {
+            appendLine("client_tx_id: ${tx.clientTxId}")
+            appendLine("Waktu: ${dateFormat.format(Date(tx.createdAt))}")
+            appendLine("Kasir: ${tx.cashier}")
+            appendLine("Metode Bayar: $paymentMethod")
+            appendLine("Total: ${PosCatalog.formatRupiah(tx.totalAmount)}")
+            append("Status Sync: ${tx.syncStatus.uppercase()} (retry: ${tx.retryCount})")
+        }
+
+        val itemsArray = parsedObj?.optJSONArray("items")
+        tvItems.text = if (itemsArray != null && itemsArray.length() > 0) {
+            buildString {
+                for (i in 0 until itemsArray.length()) {
+                    val item = itemsArray.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "Item")
+                    val qty = item.optInt("qty", 1)
+                    val price = item.optInt("price", 0)
+                    append("• $name ($qty x ${PosCatalog.formatRupiah(price)}) = ${PosCatalog.formatRupiah(qty * price)}")
+                    if (i < itemsArray.length() - 1) appendLine()
+                }
+            }
+        } else {
+            "Tidak ada rincian item terstruktur dalam payload_json."
+        }
+
+        tvRawJson.text = try {
+            parsedObj?.toString(2) ?: tx.payloadJson
+        } catch (_: Exception) {
+            tx.payloadJson
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setNegativeButton("Tutup", null)
+            .create()
+
+        btnReprint.setOnClickListener {
+            if (!hasBluetoothPermissions()) {
+                requestBluetoothPermissionsIfNeeded()
+                Toast.makeText(
+                    this,
+                    "Berikan izin Bluetooth lalu tekan Cetak Ulang kembali",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+            binding.tvBtStatus.text = "Status: Cetak ulang ke ${BtBridge.TARGET_DEVICE_NAME}..."
+            BtBridge().print(tx.payloadJson)
+            Toast.makeText(this, "Mengirim cetak ulang ke ${BtBridge.TARGET_DEVICE_NAME}...", Toast.LENGTH_SHORT).show()
+        }
+
+        btnResync.setOnClickListener {
+            btnResync.isEnabled = false
+            btnResync.text = "Sync..."
+            syncManager.syncTransactionAsync(tx, getSavedTunnelUrl()) { success, msg ->
+                btnResync.isEnabled = true
+                btnResync.text = "Sync Ulang"
+                refreshTransactionsDashboard()
+                Toast.makeText(
+                    this,
+                    if (success) "Berhasil sync ($msg)" else "Gagal sync ($msg)",
+                    Toast.LENGTH_SHORT
+                ).show()
+                if (success) dialog.dismiss()
+            }
+        }
+
+        dialog.show()
     }
 
     private fun onBtPrintStatus(status: String) {
@@ -411,19 +602,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWebMode() {
-        isPosMode = false
+        currentMode = ScreenMode.WEB
         binding.webContainer.visibility = View.VISIBLE
         binding.posContainer.visibility = View.GONE
+        binding.localDataContainer.visibility = View.GONE
         binding.tvModeBadge.text = "WEB"
         binding.btnTogglePos.text = "Menu/POS"
+        binding.btnToggleLocalData.text = "Data"
     }
 
     private fun showPosMode() {
-        isPosMode = true
+        currentMode = ScreenMode.POS
         binding.webContainer.visibility = View.GONE
         binding.posContainer.visibility = View.VISIBLE
+        binding.localDataContainer.visibility = View.GONE
         binding.tvModeBadge.text = "POS"
-        binding.btnTogglePos.text = "Web/POS"
+        binding.btnTogglePos.text = "Web"
+        binding.btnToggleLocalData.text = "Data"
+        refreshTransactionsDashboard()
+    }
+
+    private fun showLocalDataMode() {
+        currentMode = ScreenMode.LOCAL_DATA
+        binding.webContainer.visibility = View.GONE
+        binding.posContainer.visibility = View.GONE
+        binding.localDataContainer.visibility = View.VISIBLE
+        binding.tvModeBadge.text = "DATA"
+        binding.btnTogglePos.text = "Menu/POS"
+        binding.btnToggleLocalData.text = "Web"
         refreshTransactionsDashboard()
     }
 
@@ -554,7 +760,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    isPosMode -> showWebMode()
+                    currentMode == ScreenMode.LOCAL_DATA || currentMode == ScreenMode.POS -> showWebMode()
                     binding.webView.canGoBack() -> binding.webView.goBack()
                     else -> {
                         isEnabled = false
@@ -569,6 +775,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREFS_NAME = "zeepos_prefs"
         private const val KEY_TUNNEL_URL = "tunnel_url"
         private const val HOOK_ASSET_FILE = "zeepos-bt-hook.js"
+        private const val FILTER_ALL = "all"
         const val DEFAULT_TUNNEL_URL =
             "https://securities-photographic-mere-managers.trycloudflare.com"
         private const val DEFAULT_INVOICE_NO = "INV-20261227-001"
