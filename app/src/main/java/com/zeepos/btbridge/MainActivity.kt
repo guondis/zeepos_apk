@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.zeepos.btbridge.databinding.ActivityMainBinding
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -36,6 +37,10 @@ class MainActivity : AppCompatActivity() {
     private val cart = linkedMapOf<String, CartItem>()
     private lateinit var productAdapter: PosProductAdapter
     private lateinit var cartAdapter: CartItemAdapter
+    private lateinit var transactionAdapter: TransactionAdapter
+
+    private lateinit var transactionStore: TransactionStore
+    private lateinit var syncManager: TransactionSyncManager
 
     private var isPosMode = false
 
@@ -67,6 +72,9 @@ class MainActivity : AppCompatActivity() {
 
         BtBridge.globalListener = ::onBtPrintStatus
 
+        transactionStore = TransactionStore(this)
+        syncManager = TransactionSyncManager(transactionStore)
+
         setupTopBar()
         setupWebView()
         setupPosUi()
@@ -84,8 +92,10 @@ class MainActivity : AppCompatActivity() {
         binding.webView.apply {
             stopLoading()
             removeJavascriptInterface("AndroidBT")
+            removeJavascriptInterface("ZeeposStore")
             destroy()
         }
+        transactionStore.close()
         super.onDestroy()
     }
 
@@ -121,6 +131,15 @@ class MainActivity : AppCompatActivity() {
             settings.loadWithOverviewMode = true
 
             addJavascriptInterface(BtBridge(), "AndroidBT")
+            addJavascriptInterface(
+                LocalTxBridge(
+                    store = transactionStore,
+                    syncManager = syncManager,
+                    getBaseUrl = ::getSavedTunnelUrl,
+                    onStoreUpdated = ::refreshTransactionsDashboard
+                ),
+                "ZeeposStore"
+            )
 
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -197,6 +216,8 @@ class MainActivity : AppCompatActivity() {
             onDecrement = { product -> decrementProductFromCart(product) }
         )
 
+        transactionAdapter = TransactionAdapter()
+
         binding.rvProducts.apply {
             layoutManager = GridLayoutManager(this@MainActivity, 2)
             adapter = productAdapter
@@ -206,6 +227,12 @@ class MainActivity : AppCompatActivity() {
         binding.rvCartItems.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = cartAdapter
+            isNestedScrollingEnabled = false
+        }
+
+        binding.rvTransactions.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = transactionAdapter
             isNestedScrollingEnabled = false
         }
 
@@ -219,7 +246,12 @@ class MainActivity : AppCompatActivity() {
             printPosOrder()
         }
 
+        binding.btnSyncRetry.setOnClickListener {
+            syncAllPendingTransactions()
+        }
+
         refreshCartSummary()
+        refreshTransactionsDashboard()
     }
 
     private fun addProductToCart(product: PosProduct) {
@@ -291,15 +323,82 @@ class MainActivity : AppCompatActivity() {
             total += cartItem.subtotal
         }
 
+        val clientTxId = UUID.randomUUID().toString()
         val payloadJson = JSONObject().apply {
+            put("client_tx_id", clientTxId)
             put("invoice_no", invoiceNo)
             put("cashier", cashier)
             put("items", itemsArray)
             put("total", total)
         }.toString()
 
-        binding.tvBtStatus.text = "Status: Mengirim ke ${BtBridge.TARGET_DEVICE_NAME}..."
+        // 1) Persist transaction locally FIRST (offline-first, never aborted if network fails).
+        val savedTx = transactionStore.insertPending(
+            payloadJson = payloadJson,
+            totalAmount = total,
+            clientTxId = clientTxId
+        )
+        refreshTransactionsDashboard()
+
+        // 2) Continue Bluetooth thermal printing using existing untouched BtBridge RFCOMM logic.
+        binding.tvBtStatus.text = "Status: Tersimpan lokal, mencetak ke ${BtBridge.TARGET_DEVICE_NAME}..."
         BtBridge().print(payloadJson)
+
+        // 3) Attempt background sync to server; mark synced on HTTP 200/201.
+        syncManager.syncTransactionAsync(savedTx, getSavedTunnelUrl()) { success, msg ->
+            refreshTransactionsDashboard()
+            if (success) {
+                Toast.makeText(this, "Transaksi tersinkron ke server ($msg)", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Tersimpan offline / menunggu sync ($msg)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun syncAllPendingTransactions() {
+        val pendingCount = transactionStore.countPendingAndFailed()
+        if (pendingCount == 0) {
+            Toast.makeText(this, "Tidak ada transaksi pending/failed", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        binding.btnSyncRetry.isEnabled = false
+        binding.btnSyncRetry.text = "Menyinkronkan ($pendingCount)..."
+        syncManager.syncAllPendingAsync(getSavedTunnelUrl()) { syncedCount, failedCount ->
+            binding.btnSyncRetry.isEnabled = true
+            binding.btnSyncRetry.text = "Sync Ulang"
+            refreshTransactionsDashboard()
+            Toast.makeText(
+                this,
+                "Sync selesai: $syncedCount berhasil, $failedCount gagal",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun refreshTransactionsDashboard() {
+        val allTx = transactionStore.getAll()
+        val pendingCount = allTx.count {
+            it.syncStatus == TransactionStore.STATUS_PENDING ||
+                it.syncStatus == TransactionStore.STATUS_FAILED
+        }
+
+        transactionAdapter.submitList(allTx)
+        binding.tvEmptyTransactions.visibility = if (allTx.isEmpty()) View.VISIBLE else View.GONE
+        binding.rvTransactions.visibility = if (allTx.isEmpty()) View.GONE else View.VISIBLE
+        binding.tvPendingTxBadge.text =
+            if (pendingCount > 0) "$pendingCount menunggu sync" else "Semua tersinkron"
+        binding.btnSyncRetry.text =
+            if (pendingCount > 0) "Sync Ulang ($pendingCount)" else "Sync Ulang"
+
+        binding.webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('zeepos:store-updated'));",
+            null
+        )
     }
 
     private fun onBtPrintStatus(status: String) {
@@ -325,6 +424,7 @@ class MainActivity : AppCompatActivity() {
         binding.posContainer.visibility = View.VISIBLE
         binding.tvModeBadge.text = "POS"
         binding.btnTogglePos.text = "Web/POS"
+        refreshTransactionsDashboard()
     }
 
     private fun showUrlConfigDialog() {
