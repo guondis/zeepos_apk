@@ -2,33 +2,52 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@color/surface_card"
     android:orientation="vertical"
     android:padding="16dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Masukkan URL Tunnel ZEEPOS (disimpan di perangkat):"
+        android:text="URL Server / Sinkronisasi API:"
         android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:textSize="12sp" />
 
     <EditText
         android:id="@+id/etTunnelUrl"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:hint="https://..."
+        android:layout_height="42dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_input"
+        android:hint="http://103.245.39.75:8021"
         android:inputType="textUri"
+        android:paddingHorizontal="10dp"
         android:singleLine="true"
-        android:textSize="14sp" />
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
+        android:textSize="13sp" />
 
-    <Button
-        android:id="@+id/btnCleanReload"
-        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/btnOpenWebViewFallback"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="40dp"
         android:layout_marginTop="12dp"
-        android:text="Reload Bersih (Hapus Cache &amp; Service Worker)"
+        android:background="@drawable/bg_pill_button"
+        android:stateListAnimator="@null"
+        android:text="Buka Mode WebView (Opsional)"
         android:textAllCaps="false"
+        android:textColor="@color/brand_primary"
+        android:textSize="12sp" />
+
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/btnCleanReload"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_input"
+        android:stateListAnimator="@null"
+        android:text="Bersihkan Cache &amp; Reload WebView"
+        android:textAllCaps="false"
+        android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 </LinearLayout>

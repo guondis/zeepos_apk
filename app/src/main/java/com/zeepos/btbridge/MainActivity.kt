@@ -2,11 +2,14 @@ package com.zeepos.btbridge
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -49,9 +52,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var transactionStore: TransactionStore
     private lateinit var syncManager: TransactionSyncManager
 
-    private enum class ScreenMode { WEB, POS, LOCAL_DATA }
-    private var currentMode = ScreenMode.WEB
+    private enum class ScreenMode { POS, LOCAL_DATA, WEB }
+    private var currentMode = ScreenMode.POS
     private var currentTxFilter: String = FILTER_ALL
+    private var selectedPaymentMethod: String = PAYMENT_CASH
+    private var webViewLoadedOnce = false
     private var pendingTxtExportContent: String = ""
 
     private val createTxtFileLauncher = registerForActivityResult(
@@ -111,10 +116,14 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
 
         requestBluetoothPermissionsIfNeeded()
+        updateBtConnectionBadge()
+        // Default start screen is Native POS (do NOT auto-load WebView on startup).
+        showPosMode()
+    }
 
-        val initialUrl = getSavedTunnelUrl()
-        binding.webView.loadUrl(initialUrl)
-        showWebMode()
+    override fun onResume() {
+        super.onResume()
+        updateBtConnectionBadge()
     }
 
     override fun onDestroy() {
@@ -132,20 +141,19 @@ class MainActivity : AppCompatActivity() {
     private fun setupTopBar() {
         binding.btnToggleLocalData.setOnClickListener {
             if (currentMode == ScreenMode.LOCAL_DATA) {
-                showWebMode()
+                showPosMode()
             } else {
                 showLocalDataMode()
             }
         }
+        binding.btnOpenDashboard.setOnClickListener {
+            openExternalDashboard()
+        }
         binding.btnUrlConfig.setOnClickListener {
             showUrlConfigDialog()
         }
-        binding.btnTogglePos.setOnClickListener {
-            if (currentMode == ScreenMode.POS) {
-                showWebMode()
-            } else {
-                showPosMode()
-            }
+        binding.btnBackToPosFromData.setOnClickListener {
+            showPosMode()
         }
         binding.btnBannerOpenPos.setOnClickListener {
             showPosMode()
@@ -153,6 +161,19 @@ class MainActivity : AppCompatActivity() {
         binding.btnBannerRetry.setOnClickListener {
             binding.webErrorBanner.visibility = View.GONE
             binding.webView.loadUrl(getSavedTunnelUrl())
+        }
+    }
+
+    private fun openExternalDashboard() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(EXTERNAL_DASHBOARD_URL))
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                "Tidak ada browser untuk membuka $EXTERNAL_DASHBOARD_URL",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -297,8 +318,69 @@ class MainActivity : AppCompatActivity() {
             showLocalDataMode()
         }
 
+        binding.btnPayCash.setOnClickListener { setPaymentMethod(PAYMENT_CASH) }
+        binding.btnPayQris.setOnClickListener { setPaymentMethod(PAYMENT_QRIS) }
+        binding.btnPayTransfer.setOnClickListener { setPaymentMethod(PAYMENT_TRANSFER) }
+        updatePaymentMethodStyles()
+
         refreshCartSummary()
         refreshTransactionsDashboard()
+    }
+
+    private fun setPaymentMethod(method: String) {
+        selectedPaymentMethod = method
+        updatePaymentMethodStyles()
+    }
+
+    private fun updatePaymentMethodStyles() {
+        val buttons = listOf(
+            binding.btnPayCash to PAYMENT_CASH,
+            binding.btnPayQris to PAYMENT_QRIS,
+            binding.btnPayTransfer to PAYMENT_TRANSFER
+        )
+        val activeText = ContextCompat.getColor(this, R.color.brand_primary)
+        val inactiveText = ContextCompat.getColor(this, R.color.text_secondary)
+
+        for ((button, value) in buttons) {
+            if (selectedPaymentMethod == value) {
+                button.setBackgroundResource(R.drawable.bg_badge)
+                button.setTextColor(activeText)
+            } else {
+                button.setBackgroundResource(R.drawable.bg_input)
+                button.setTextColor(inactiveText)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun updateBtConnectionBadge() {
+        val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = btManager?.adapter
+        val paired = if (adapter != null && adapter.isEnabled && hasBluetoothPermissions()) {
+            try {
+                adapter.bondedDevices?.any {
+                    it.name?.equals(BtBridge.TARGET_DEVICE_NAME, ignoreCase = true) == true
+                } == true
+            } catch (_: SecurityException) {
+                false
+            }
+        } else {
+            false
+        }
+
+        if (paired) {
+            binding.tvBtConnectionBadge.text = "Connected"
+            binding.tvBtConnectionBadge.setTextColor(ContextCompat.getColor(this, R.color.status_ok_text))
+            binding.tvBtConnectionBadge.setBackgroundColor(ContextCompat.getColor(this, R.color.status_ok_bg))
+            binding.tvBtConnectionHint.text = "RFCOMM Channel 2 • ${BtBridge.TARGET_DEVICE_NAME} siap"
+        } else {
+            binding.tvBtConnectionBadge.text = "Disconnected"
+            binding.tvBtConnectionBadge.setTextColor(ContextCompat.getColor(this, R.color.status_warn_text))
+            binding.tvBtConnectionBadge.setBackgroundColor(ContextCompat.getColor(this, R.color.status_warn_bg))
+            binding.tvBtConnectionHint.text =
+                if (adapter?.isEnabled == true) "Pair '${BtBridge.TARGET_DEVICE_NAME}' di pengaturan BT"
+                else "Aktifkan Bluetooth untuk cetak RFCOMM"
+        }
     }
 
     private fun setupLocalDataUi() {
@@ -337,13 +419,14 @@ class MainActivity : AppCompatActivity() {
             binding.btnFilterFailed to TransactionStore.STATUS_FAILED
         )
         val activeBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brand_primary))
-        val inactiveBg = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
-        val inactiveText = ContextCompat.getColor(this, R.color.text_primary)
+        val activeText = ContextCompat.getColor(this, R.color.on_brand_primary)
+        val inactiveBg = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.surface_card))
+        val inactiveText = ContextCompat.getColor(this, R.color.text_secondary)
 
         for ((button, value) in buttons) {
             if (currentTxFilter == value) {
                 button.backgroundTintList = activeBg
-                button.setTextColor(Color.WHITE)
+                button.setTextColor(activeText)
             } else {
                 button.backgroundTintList = inactiveBg
                 button.setTextColor(inactiveText)
@@ -425,6 +508,7 @@ class MainActivity : AppCompatActivity() {
             put("client_tx_id", clientTxId)
             put("invoice_no", invoiceNo)
             put("cashier", cashier)
+            put("payment_method", selectedPaymentMethod)
             put("items", itemsArray)
             put("total", total)
         }.toString()
@@ -689,16 +773,16 @@ class MainActivity : AppCompatActivity() {
         tvStatusBadge.text = statusLabel(tx.syncStatus)
         when (tx.syncStatus) {
             TransactionStore.STATUS_SYNCED -> {
-                tvStatusBadge.setTextColor(Color.parseColor("#0F766E"))
-                tvStatusBadge.setBackgroundColor(Color.parseColor("#CCFBF1"))
+                tvStatusBadge.setTextColor(Color.parseColor("#38BDF8"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#13303E"))
             }
             TransactionStore.STATUS_FAILED -> {
-                tvStatusBadge.setTextColor(Color.parseColor("#B91C1C"))
-                tvStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                tvStatusBadge.setTextColor(Color.parseColor("#F87171"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#311A22"))
             }
             else -> {
-                tvStatusBadge.setTextColor(Color.parseColor("#92400E"))
-                tvStatusBadge.setBackgroundColor(Color.parseColor("#FEF3C7"))
+                tvStatusBadge.setTextColor(Color.parseColor("#FBBF24"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#2D2618"))
             }
         }
 
@@ -782,7 +866,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onBtPrintStatus(status: String) {
-        binding.tvBtStatus.text = "Status: $status"
+        val isOk = status.trim().startsWith("OK", ignoreCase = true)
+        binding.tvBtStatus.text = "Status cetak: $status"
+        binding.tvBtStatus.setTextColor(
+            ContextCompat.getColor(this, if (isOk) R.color.status_ok_text else R.color.status_err_text)
+        )
+        if (isOk) {
+            binding.tvBtConnectionBadge.text = "Connected"
+            binding.tvBtConnectionBadge.setTextColor(ContextCompat.getColor(this, R.color.status_ok_text))
+            binding.tvBtConnectionBadge.setBackgroundColor(ContextCompat.getColor(this, R.color.status_ok_bg))
+        }
         val quotedStatus = JSONObject.quote(status)
         binding.webView.evaluateJavascript(
             "if (typeof window.onBtPrintResult === 'function') { window.onBtPrintResult($quotedStatus); }",
@@ -796,8 +889,11 @@ class MainActivity : AppCompatActivity() {
         binding.posContainer.visibility = View.GONE
         binding.localDataContainer.visibility = View.GONE
         binding.tvModeBadge.text = "WEB"
-        binding.btnTogglePos.text = "Menu/POS"
-        binding.btnToggleLocalData.text = "Data"
+        binding.btnToggleLocalData.text = "Riwayat"
+        if (!webViewLoadedOnce) {
+            webViewLoadedOnce = true
+            binding.webView.loadUrl(getSavedTunnelUrl())
+        }
     }
 
     private fun showPosMode() {
@@ -806,8 +902,8 @@ class MainActivity : AppCompatActivity() {
         binding.posContainer.visibility = View.VISIBLE
         binding.localDataContainer.visibility = View.GONE
         binding.tvModeBadge.text = "POS"
-        binding.btnTogglePos.text = "Web"
-        binding.btnToggleLocalData.text = "Data"
+        binding.btnToggleLocalData.text = "Riwayat"
+        updateBtConnectionBadge()
         refreshTransactionsDashboard()
     }
 
@@ -817,49 +913,55 @@ class MainActivity : AppCompatActivity() {
         binding.posContainer.visibility = View.GONE
         binding.localDataContainer.visibility = View.VISIBLE
         binding.tvModeBadge.text = "DATA"
-        binding.btnTogglePos.text = "Menu/POS"
-        binding.btnToggleLocalData.text = "Web"
+        binding.btnToggleLocalData.text = "POS"
         refreshTransactionsDashboard()
     }
 
     private fun showUrlConfigDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_url_config, null)
         val etUrl = dialogView.findViewById<EditText>(R.id.etTunnelUrl)
+        val btnOpenWebView = dialogView.findViewById<Button>(R.id.btnOpenWebViewFallback)
         val btnCleanReload = dialogView.findViewById<Button>(R.id.btnCleanReload)
         etUrl.setText(getSavedTunnelUrl())
         etUrl.setSelection(etUrl.text.length)
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Pengaturan URL Tunnel")
+            .setTitle("Pengaturan Server & Opsi Web")
             .setView(dialogView)
-            .setPositiveButton("Simpan & Reload") { _, _ ->
+            .setPositiveButton("Simpan URL") { _, _ ->
                 val rawUrl = etUrl.text?.toString()?.trim().orEmpty()
                 val normalized = normalizeUrl(rawUrl)
                 if (normalized.isEmpty()) {
                     Toast.makeText(this, "URL tidak boleh kosong", Toast.LENGTH_SHORT).show()
                 } else {
                     saveTunnelUrl(normalized)
-                    showWebMode()
-                    binding.webErrorBanner.visibility = View.GONE
-                    binding.webView.loadUrl(normalized)
-                    Toast.makeText(this, "URL disimpan & dimuat ulang", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "URL server disimpan", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNeutralButton("Default") { _, _ ->
                 saveTunnelUrl(DEFAULT_TUNNEL_URL)
-                showWebMode()
-                binding.webErrorBanner.visibility = View.GONE
-                binding.webView.loadUrl(DEFAULT_TUNNEL_URL)
-                Toast.makeText(this, "Kembali ke URL default", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "URL kembali ke default", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Batal", null)
             .create()
+
+        btnOpenWebView.setOnClickListener {
+            val rawUrl = etUrl.text?.toString()?.trim().orEmpty()
+            val normalized = normalizeUrl(rawUrl).ifEmpty { getSavedTunnelUrl() }
+            saveTunnelUrl(normalized)
+            dialog.dismiss()
+            webViewLoadedOnce = true
+            showWebMode()
+            binding.webErrorBanner.visibility = View.GONE
+            binding.webView.loadUrl(normalized)
+        }
 
         btnCleanReload.setOnClickListener {
             val rawUrl = etUrl.text?.toString()?.trim().orEmpty()
             val normalized = normalizeUrl(rawUrl).ifEmpty { getSavedTunnelUrl() }
             saveTunnelUrl(normalized)
             dialog.dismiss()
+            webViewLoadedOnce = true
             performCleanReload(normalized)
             Toast.makeText(this, "Cache & Service Worker dibersihkan, memuat ulang...", Toast.LENGTH_SHORT).show()
         }
@@ -949,8 +1051,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    currentMode == ScreenMode.LOCAL_DATA || currentMode == ScreenMode.POS -> showWebMode()
-                    binding.webView.canGoBack() -> binding.webView.goBack()
+                    currentMode == ScreenMode.LOCAL_DATA || currentMode == ScreenMode.WEB -> showPosMode()
                     else -> {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -965,8 +1066,11 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_TUNNEL_URL = "tunnel_url"
         private const val HOOK_ASSET_FILE = "zeepos-bt-hook.js"
         private const val FILTER_ALL = "all"
-        const val DEFAULT_TUNNEL_URL =
-            "https://securities-photographic-mere-managers.trycloudflare.com"
+        private const val PAYMENT_CASH = "Tunai"
+        private const val PAYMENT_QRIS = "QRIS"
+        private const val PAYMENT_TRANSFER = "Transfer"
+        const val EXTERNAL_DASHBOARD_URL = "http://103.245.39.75:8021/dashboard"
+        const val DEFAULT_TUNNEL_URL = "http://103.245.39.75:8021"
         private const val DEFAULT_INVOICE_NO = "INV-20261227-001"
         private const val DEFAULT_CASHIER = "Kasir 1"
     }

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@color/surface_card"
     android:padding="16dp">
 
     <LinearLayout
@@ -29,10 +31,11 @@
                 android:id="@+id/tvDetailStatusBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/bg_badge"
                 android:paddingHorizontal="9dp"
                 android:paddingVertical="3dp"
                 android:text="Terkirim"
-                android:textColor="#0F766E"
+                android:textColor="@color/status_ok_text"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -41,8 +44,8 @@
             android:id="@+id/tvDetailMeta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_card"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_input"
             android:lineSpacingExtra="4dp"
             android:padding="12dp"
             android:textColor="@color/text_secondary"
@@ -63,7 +66,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:background="@drawable/bg_card"
+            android:background="@drawable/bg_input"
             android:lineSpacingExtra="4dp"
             android:padding="12dp"
             android:textColor="@color/text_primary"
@@ -72,7 +75,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="4dp">
@@ -82,17 +85,16 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="Total Pembayaran"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvDetailTotal"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Rp 0"
-                android:textColor="@color/brand_primary"
-                android:textSize="17sp"
+                android:textColor="@color/text_primary"
+                android:textSize="18sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -109,30 +111,37 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/brand_primary"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:stateListAnimator="@null"
                 android:text="Cetak Ulang"
                 android:textAllCaps="false"
-                android:textColor="@android:color/white"
-                android:textSize="13sp" />
+                android:textColor="@color/on_brand_primary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                app:cornerRadius="10dp" />
 
-            <Button
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnDetailResync"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="0dp"
                 android:layout_height="42dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
+                android:background="@drawable/bg_pill_button"
+                android:stateListAnimator="@null"
                 android:text="Kirim Ulang"
                 android:textAllCaps="false"
                 android:textColor="@color/brand_primary"
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnDetailDownloadTxt"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="40dp"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_pill_button"
+            android:stateListAnimator="@null"
             android:text="Unduh Struk (.TXT)"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
@@ -153,7 +162,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:background="@drawable/bg_card"
+            android:background="@drawable/bg_input"
             android:fontFamily="monospace"
             android:padding="10dp"
             android:textColor="@color/text_secondary"

@@ -38,18 +38,18 @@ class TransactionAdapter(
             when (tx.syncStatus) {
                 TransactionStore.STATUS_SYNCED -> {
                     binding.tvTxStatusBadge.text = "Terkirim ke Server"
-                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#0F766E"))
-                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#CCFBF1"))
+                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#38BDF8"))
+                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#13303E"))
                 }
                 TransactionStore.STATUS_FAILED -> {
                     binding.tvTxStatusBadge.text = "Perlu Kirim Ulang"
-                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#B91C1C"))
-                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#F87171"))
+                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#311A22"))
                 }
                 else -> {
                     binding.tvTxStatusBadge.text = "Menunggu Kirim"
-                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#92400E"))
-                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#FEF3C7"))
+                    binding.tvTxStatusBadge.setTextColor(Color.parseColor("#FBBF24"))
+                    binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#2D2618"))
                 }
             }
 
