@@ -526,7 +526,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Dedicated Local Data / Preview Transactions Screen -->
+    <!-- Dedicated Sales History / Offline Dashboard Screen -->
     <LinearLayout
         android:id="@+id/localDataContainer"
         android:layout_width="match_parent"
@@ -539,16 +539,24 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Data Lokal / Preview Transaksi"
+            android:text="Riwayat Penjualan"
             android:textColor="@color/text_primary"
-            android:textSize="16sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
-        <!-- Pending Summary Card -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Ringkasan transaksi tersimpan di perangkat ini"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <!-- Friendly Summary Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/bg_card"
             android:orientation="vertical"
             android:padding="12dp">
@@ -567,31 +575,44 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Transaksi Pending"
+                        android:text="Total Penjualan"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
                     <TextView
-                        android:id="@+id/tvLocalPendingCount"
+                        android:id="@+id/tvLocalAllTotal"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Rp 0"
+                        android:textColor="@color/brand_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLocalAllCount"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="0 transaksi"
-                        android:textColor="#92400E"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginHorizontal="10dp"
+                    android:background="@color/border_subtle" />
 
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:gravity="end"
                     android:orientation="vertical">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Total Nominal Pending"
+                        android:text="Menunggu Kirim"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
@@ -600,28 +621,59 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Rp 0"
-                        android:textColor="@color/brand_primary"
+                        android:textColor="#92400E"
                         android:textSize="16sp"
                         android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvLocalPendingCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0 transaksi"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
 
-            <Button
-                android:id="@+id/btnLocalSyncAll"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginTop="10dp"
-                android:backgroundTint="@color/brand_primary"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="Sync Ulang Semua"
-                android:textAllCaps="false"
-                android:textColor="@android:color/white"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnLocalSyncAll"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/brand_primary"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Kirim Ulang"
+                    android:textAllCaps="false"
+                    android:textColor="@android:color/white"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnLocalExportTxt"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Unduh Laporan (.TXT)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- Filter Buttons: Semua / Pending / Synced / Failed -->
+        <!-- Friendly Filter Buttons: Semua / Menunggu / Terkirim / Gagal -->
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -655,7 +707,7 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingHorizontal="12dp"
-                    android:text="Pending"
+                    android:text="Menunggu"
                     android:textAllCaps="false"
                     android:textSize="12sp" />
 
@@ -668,7 +720,7 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingHorizontal="12dp"
-                    android:text="Synced"
+                    android:text="Terkirim"
                     android:textAllCaps="false"
                     android:textSize="12sp" />
 
@@ -680,7 +732,7 @@
                     android:insetBottom="0dp"
                     android:minWidth="0dp"
                     android:paddingHorizontal="12dp"
-                    android:text="Failed"
+                    android:text="Gagal"
                     android:textAllCaps="false"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -690,9 +742,9 @@
             android:id="@+id/tvLocalListEmpty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="24dp"
             android:gravity="center"
-            android:text="Tidak ada transaksi untuk filter ini."
+            android:text="Belum ada transaksi untuk kategori ini."
             android:textColor="@color/text_secondary"
             android:textSize="13sp"
             android:visibility="gone" />

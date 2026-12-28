@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.zeepos.btbridge.databinding.ItemTransactionRowBinding
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -14,7 +15,7 @@ class TransactionAdapter(
 ) : RecyclerView.Adapter<TransactionAdapter.TxViewHolder>() {
 
     private var items: List<LocalTransaction> = emptyList()
-    private val timeFormat = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
+    private val timeFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID"))
 
     fun submitList(newItems: List<LocalTransaction>) {
         items = newItems
@@ -27,26 +28,26 @@ class TransactionAdapter(
 
         fun bind(tx: LocalTransaction) {
             binding.tvTxInvoice.text = tx.invoiceNo
-            binding.tvTxClientId.text = "client_tx_id: ${tx.clientTxId}"
-            val dateText = timeFormat.format(Date(tx.createdAt))
-            binding.tvTxMeta.text = "${tx.cashier} • $dateText"
             binding.tvTxAmount.text = PosCatalog.formatRupiah(tx.totalAmount)
+            binding.tvTxItemsPreview.text = buildItemsPreview(tx.payloadJson)
+
+            val dateText = timeFormat.format(Date(tx.createdAt))
+            val shortRef = tx.clientTxId.take(8).uppercase(Locale.getDefault())
+            binding.tvTxMeta.text = "${tx.cashier} • $dateText • Ref #$shortRef"
 
             when (tx.syncStatus) {
                 TransactionStore.STATUS_SYNCED -> {
-                    binding.tvTxStatusBadge.text = "SYNCED"
+                    binding.tvTxStatusBadge.text = "Terkirim ke Server"
                     binding.tvTxStatusBadge.setTextColor(Color.parseColor("#0F766E"))
                     binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#CCFBF1"))
                 }
                 TransactionStore.STATUS_FAILED -> {
-                    binding.tvTxStatusBadge.text =
-                        if (tx.retryCount > 0) "FAILED • retry ${tx.retryCount}x"
-                        else "FAILED • Offline / Menunggu Sync"
+                    binding.tvTxStatusBadge.text = "Perlu Kirim Ulang"
                     binding.tvTxStatusBadge.setTextColor(Color.parseColor("#B91C1C"))
                     binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
                 }
                 else -> {
-                    binding.tvTxStatusBadge.text = "PENDING • Offline / Menunggu Sync"
+                    binding.tvTxStatusBadge.text = "Menunggu Kirim"
                     binding.tvTxStatusBadge.setTextColor(Color.parseColor("#92400E"))
                     binding.tvTxStatusBadge.setBackgroundColor(Color.parseColor("#FEF3C7"))
                 }
@@ -54,6 +55,25 @@ class TransactionAdapter(
 
             binding.root.setOnClickListener {
                 onItemClick?.invoke(tx)
+            }
+        }
+
+        private fun buildItemsPreview(payloadJson: String): String {
+            return try {
+                val obj = JSONObject(payloadJson)
+                val arr = obj.optJSONArray("items") ?: return "Transaksi penjualan"
+                if (arr.length() == 0) return "Transaksi penjualan"
+                val parts = mutableListOf<String>()
+                for (i in 0 until arr.length().coerceAtMost(3)) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "Item")
+                    val qty = item.optInt("qty", 1)
+                    parts.add("$name (${qty}x)")
+                }
+                val suffix = if (arr.length() > 3) ", +${arr.length() - 3} lainnya" else ""
+                parts.joinToString(", ") + suffix
+            } catch (_: Exception) {
+                "Transaksi penjualan"
             }
         }
     }

@@ -52,6 +52,26 @@ class MainActivity : AppCompatActivity() {
     private enum class ScreenMode { WEB, POS, LOCAL_DATA }
     private var currentMode = ScreenMode.WEB
     private var currentTxFilter: String = FILTER_ALL
+    private var pendingTxtExportContent: String = ""
+
+    private val createTxtFileLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(pendingTxtExportContent.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            Toast.makeText(this, "File .TXT berhasil disimpan", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Gagal menyimpan file: ${e.message ?: "error"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     private val zeeposHookScript: String by lazy {
         try {
@@ -291,6 +311,10 @@ class MainActivity : AppCompatActivity() {
             syncAllPendingTransactions()
         }
 
+        binding.btnLocalExportTxt.setOnClickListener {
+            exportFilteredTransactionsToTxt()
+        }
+
         binding.btnFilterAll.setOnClickListener { setTransactionFilter(FILTER_ALL) }
         binding.btnFilterPending.setOnClickListener { setTransactionFilter(TransactionStore.STATUS_PENDING) }
         binding.btnFilterSynced.setOnClickListener { setTransactionFilter(TransactionStore.STATUS_SYNCED) }
@@ -441,17 +465,17 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnSyncRetry.isEnabled = false
         binding.btnLocalSyncAll.isEnabled = false
-        binding.btnSyncRetry.text = "Menyinkronkan ($pendingCount)..."
-        binding.btnLocalSyncAll.text = "Menyinkronkan ($pendingCount)..."
+        binding.btnSyncRetry.text = "Mengirim ($pendingCount)..."
+        binding.btnLocalSyncAll.text = "Mengirim ($pendingCount)..."
         syncManager.syncAllPendingAsync(getSavedTunnelUrl()) { syncedCount, failedCount ->
             binding.btnSyncRetry.isEnabled = true
             binding.btnLocalSyncAll.isEnabled = true
             binding.btnSyncRetry.text = "Sync Ulang"
-            binding.btnLocalSyncAll.text = "Sync Ulang Semua"
+            binding.btnLocalSyncAll.text = "Kirim Ulang"
             refreshTransactionsDashboard()
             Toast.makeText(
                 this,
-                "Sync selesai: $syncedCount berhasil, $failedCount gagal",
+                "Selesai: $syncedCount terkirim, $failedCount belum terkirim",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -459,34 +483,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTransactionsDashboard() {
         val allTx = transactionStore.getAll()
-        val pendingOnly = allTx.filter { it.syncStatus == TransactionStore.STATUS_PENDING }
+        val allTotalAmount = allTx.sumOf { it.totalAmount }
         val pendingOrFailed = allTx.filter {
             it.syncStatus == TransactionStore.STATUS_PENDING ||
                 it.syncStatus == TransactionStore.STATUS_FAILED
         }
-        val pendingAmountSum = pendingOnly.sumOf { it.totalAmount }
+        val pendingAmountSum = pendingOrFailed.sumOf { it.totalAmount }
 
         transactionAdapter.submitList(allTx)
         binding.tvEmptyTransactions.visibility = if (allTx.isEmpty()) View.VISIBLE else View.GONE
         binding.rvTransactions.visibility = if (allTx.isEmpty()) View.GONE else View.VISIBLE
         binding.tvPendingTxBadge.text =
-            if (pendingOrFailed.isNotEmpty()) "${pendingOrFailed.size} menunggu sync"
-            else "Semua tersinkron"
+            if (pendingOrFailed.isNotEmpty()) "${pendingOrFailed.size} menunggu kirim"
+            else "Semua terkirim"
         binding.btnSyncRetry.text =
             if (pendingOrFailed.isNotEmpty()) "Sync Ulang (${pendingOrFailed.size})"
             else "Sync Ulang"
 
-        // Dedicated "Data Lokal / Preview Transaksi" page summary & filtered list
-        binding.tvLocalPendingCount.text = "${pendingOnly.size} transaksi"
+        // Friendly "Riwayat Penjualan" dashboard summary & filtered list
+        binding.tvLocalAllTotal.text = PosCatalog.formatRupiah(allTotalAmount)
+        binding.tvLocalAllCount.text = "${allTx.size} transaksi"
         binding.tvLocalPendingTotal.text = PosCatalog.formatRupiah(pendingAmountSum)
+        binding.tvLocalPendingCount.text = "${pendingOrFailed.size} transaksi"
         binding.btnLocalSyncAll.text =
-            if (pendingOrFailed.isNotEmpty()) "Sync Ulang Semua (${pendingOrFailed.size})"
-            else "Sync Ulang Semua"
+            if (pendingOrFailed.isNotEmpty()) "Kirim Ulang (${pendingOrFailed.size})"
+            else "Kirim Ulang"
 
-        val filtered = when (currentTxFilter) {
-            FILTER_ALL -> allTx
-            else -> allTx.filter { it.syncStatus == currentTxFilter }
-        }
+        val filtered = getFilteredTransactions(allTx)
         localPreviewAdapter.submitList(filtered)
         binding.tvLocalListEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         binding.rvLocalPreviewTransactions.visibility =
@@ -498,16 +521,157 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun getFilteredTransactions(allTx: List<LocalTransaction>): List<LocalTransaction> {
+        return when (currentTxFilter) {
+            FILTER_ALL -> allTx
+            else -> allTx.filter { it.syncStatus == currentTxFilter }
+        }
+    }
+
+    private fun statusLabel(status: String): String {
+        return when (status) {
+            TransactionStore.STATUS_SYNCED -> "Terkirim ke Server"
+            TransactionStore.STATUS_FAILED -> "Perlu Kirim Ulang"
+            else -> "Menunggu Kirim"
+        }
+    }
+
+    private fun filterLabel(filter: String): String {
+        return when (filter) {
+            TransactionStore.STATUS_PENDING -> "Menunggu"
+            TransactionStore.STATUS_SYNCED -> "Terkirim"
+            TransactionStore.STATUS_FAILED -> "Gagal"
+            else -> "Semua"
+        }
+    }
+
+    private fun exportFilteredTransactionsToTxt() {
+        val list = getFilteredTransactions(transactionStore.getAll())
+        if (list.isEmpty()) {
+            Toast.makeText(this, "Tidak ada transaksi untuk diunduh", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val now = Date()
+        val headerFmt = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID"))
+        val fileFmt = SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault())
+        val txFmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+        val totalSum = list.sumOf { it.totalAmount }
+
+        pendingTxtExportContent = buildString {
+            appendLine("========================================")
+            appendLine("        LAPORAN PENJUALAN ZEEPOS        ")
+            appendLine("========================================")
+            appendLine("Dibuat  : ${headerFmt.format(now)}")
+            appendLine("Filter  : ${filterLabel(currentTxFilter)}")
+            appendLine("Jumlah  : ${list.size} transaksi")
+            appendLine("Total   : ${PosCatalog.formatRupiah(totalSum)}")
+            appendLine("----------------------------------------")
+            appendLine()
+
+            list.forEachIndexed { idx, tx ->
+                val parsed = try {
+                    JSONObject(tx.payloadJson)
+                } catch (_: Exception) {
+                    null
+                }
+                val payment = parsed?.let {
+                    it.optString("payment_method")
+                        .ifBlank { it.optString("paymentMethod") }
+                        .ifBlank { it.optString("metode_bayar") }
+                        .ifBlank { "Tunai" }
+                } ?: "Tunai"
+
+                appendLine("${idx + 1}. ${tx.invoiceNo}  [${statusLabel(tx.syncStatus)}]")
+                appendLine("   Waktu   : ${txFmt.format(Date(tx.createdAt))}")
+                appendLine("   Kasir   : ${tx.cashier} | Bayar: $payment")
+                appendLine("   Ref     : ${tx.clientTxId.take(8).uppercase(Locale.getDefault())}")
+
+                val items = parsed?.optJSONArray("items")
+                if (items != null && items.length() > 0) {
+                    appendLine("   Pesanan :")
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val name = item.optString("name", "Item")
+                        val qty = item.optInt("qty", 1)
+                        val price = item.optInt("price", 0)
+                        appendLine("     - $name (${qty}x ${PosCatalog.formatRupiah(price)}) = ${PosCatalog.formatRupiah(qty * price)}")
+                    }
+                }
+                appendLine("   Total   : ${PosCatalog.formatRupiah(tx.totalAmount)}")
+                appendLine("----------------------------------------")
+            }
+            appendLine("Total Keseluruhan: ${PosCatalog.formatRupiah(totalSum)}")
+            appendLine("========================================")
+        }
+
+        val fileName = "laporan-penjualan-${fileFmt.format(now)}.txt"
+        createTxtFileLauncher.launch(fileName)
+    }
+
+    private fun exportSingleTransactionToTxt(tx: LocalTransaction) {
+        val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID"))
+        val parsed = try {
+            JSONObject(tx.payloadJson)
+        } catch (_: Exception) {
+            null
+        }
+        val payment = parsed?.let {
+            it.optString("payment_method")
+                .ifBlank { it.optString("paymentMethod") }
+                .ifBlank { it.optString("metode_bayar") }
+                .ifBlank { "Tunai" }
+        } ?: "Tunai"
+
+        pendingTxtExportContent = buildString {
+            appendLine("========================================")
+            appendLine("             STRUK ZEEPOS BT            ")
+            appendLine("========================================")
+            appendLine("No. Nota : ${tx.invoiceNo}")
+            appendLine("Tanggal  : ${dateFormat.format(Date(tx.createdAt))}")
+            appendLine("Kasir    : ${tx.cashier}")
+            appendLine("Bayar    : $payment")
+            appendLine("Status   : ${statusLabel(tx.syncStatus)}")
+            appendLine("No. Ref  : ${tx.clientTxId.take(8).uppercase(Locale.getDefault())}")
+            appendLine("----------------------------------------")
+
+            val items = parsed?.optJSONArray("items")
+            if (items != null && items.length() > 0) {
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val name = item.optString("name", "Item")
+                    val qty = item.optInt("qty", 1)
+                    val price = item.optInt("price", 0)
+                    appendLine("$name")
+                    appendLine("  ${qty}x ${PosCatalog.formatRupiah(price)} = ${PosCatalog.formatRupiah(qty * price)}")
+                }
+            } else {
+                appendLine("(Tidak ada rincian item)")
+            }
+            appendLine("----------------------------------------")
+            appendLine("TOTAL    : ${PosCatalog.formatRupiah(tx.totalAmount)}")
+            appendLine("========================================")
+            appendLine("Terima kasih!")
+        }
+
+        val safeInvoice = tx.invoiceNo.replace(Regex("[^A-Za-z0-9_-]"), "-")
+        createTxtFileLauncher.launch("struk-$safeInvoice.txt")
+    }
+
     private fun showTransactionDetailDialog(tx: LocalTransaction) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_transaction_detail, null)
         val tvHeader = dialogView.findViewById<TextView>(R.id.tvDetailHeader)
+        val tvStatusBadge = dialogView.findViewById<TextView>(R.id.tvDetailStatusBadge)
         val tvMeta = dialogView.findViewById<TextView>(R.id.tvDetailMeta)
         val tvItems = dialogView.findViewById<TextView>(R.id.tvDetailItems)
+        val tvTotal = dialogView.findViewById<TextView>(R.id.tvDetailTotal)
+        val tvToggleRaw = dialogView.findViewById<TextView>(R.id.btnToggleRawJson)
         val tvRawJson = dialogView.findViewById<TextView>(R.id.tvDetailRawJson)
         val btnReprint = dialogView.findViewById<Button>(R.id.btnDetailReprint)
         val btnResync = dialogView.findViewById<Button>(R.id.btnDetailResync)
+        val btnDownloadTxt = dialogView.findViewById<Button>(R.id.btnDetailDownloadTxt)
 
-        val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
+        val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("in", "ID"))
         val parsedObj = try {
             JSONObject(tx.payloadJson)
         } catch (_: Exception) {
@@ -518,17 +682,31 @@ class MainActivity : AppCompatActivity() {
             it.optString("payment_method")
                 .ifBlank { it.optString("paymentMethod") }
                 .ifBlank { it.optString("metode_bayar") }
-                .ifBlank { "Tunai / Tidak disebutkan" }
-        } ?: "Tidak disebutkan"
+                .ifBlank { "Tunai" }
+        } ?: "Tunai"
 
         tvHeader.text = tx.invoiceNo
+        tvStatusBadge.text = statusLabel(tx.syncStatus)
+        when (tx.syncStatus) {
+            TransactionStore.STATUS_SYNCED -> {
+                tvStatusBadge.setTextColor(Color.parseColor("#0F766E"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#CCFBF1"))
+            }
+            TransactionStore.STATUS_FAILED -> {
+                tvStatusBadge.setTextColor(Color.parseColor("#B91C1C"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#FEE2E2"))
+            }
+            else -> {
+                tvStatusBadge.setTextColor(Color.parseColor("#92400E"))
+                tvStatusBadge.setBackgroundColor(Color.parseColor("#FEF3C7"))
+            }
+        }
+
         tvMeta.text = buildString {
-            appendLine("client_tx_id: ${tx.clientTxId}")
-            appendLine("Waktu: ${dateFormat.format(Date(tx.createdAt))}")
-            appendLine("Kasir: ${tx.cashier}")
-            appendLine("Metode Bayar: $paymentMethod")
-            appendLine("Total: ${PosCatalog.formatRupiah(tx.totalAmount)}")
-            append("Status Sync: ${tx.syncStatus.uppercase()} (retry: ${tx.retryCount})")
+            appendLine("Tanggal      : ${dateFormat.format(Date(tx.createdAt))}")
+            appendLine("Kasir        : ${tx.cashier}")
+            appendLine("Metode Bayar : $paymentMethod")
+            append("No. Referensi: #${tx.clientTxId.take(8).uppercase(Locale.getDefault())}")
         }
 
         val itemsArray = parsedObj?.optJSONArray("items")
@@ -539,18 +717,25 @@ class MainActivity : AppCompatActivity() {
                     val name = item.optString("name", "Item")
                     val qty = item.optInt("qty", 1)
                     val price = item.optInt("price", 0)
-                    append("• $name ($qty x ${PosCatalog.formatRupiah(price)}) = ${PosCatalog.formatRupiah(qty * price)}")
+                    append("• $name  —  $qty × ${PosCatalog.formatRupiah(price)} = ${PosCatalog.formatRupiah(qty * price)}")
                     if (i < itemsArray.length() - 1) appendLine()
                 }
             }
         } else {
-            "Tidak ada rincian item terstruktur dalam payload_json."
+            "Tidak ada rincian menu pada transaksi ini."
         }
+
+        tvTotal.text = PosCatalog.formatRupiah(tx.totalAmount)
 
         tvRawJson.text = try {
             parsedObj?.toString(2) ?: tx.payloadJson
         } catch (_: Exception) {
             tx.payloadJson
+        }
+        tvToggleRaw.setOnClickListener {
+            val isVisible = tvRawJson.visibility == View.VISIBLE
+            tvRawJson.visibility = if (isVisible) View.GONE else View.VISIBLE
+            tvToggleRaw.text = if (isVisible) "Lihat data teknis ▾" else "Sembunyikan data teknis ▴"
         }
 
         val dialog = AlertDialog.Builder(this)
@@ -575,18 +760,22 @@ class MainActivity : AppCompatActivity() {
 
         btnResync.setOnClickListener {
             btnResync.isEnabled = false
-            btnResync.text = "Sync..."
+            btnResync.text = "Mengirim..."
             syncManager.syncTransactionAsync(tx, getSavedTunnelUrl()) { success, msg ->
                 btnResync.isEnabled = true
-                btnResync.text = "Sync Ulang"
+                btnResync.text = "Kirim Ulang"
                 refreshTransactionsDashboard()
                 Toast.makeText(
                     this,
-                    if (success) "Berhasil sync ($msg)" else "Gagal sync ($msg)",
+                    if (success) "Transaksi terkirim ($msg)" else "Belum terkirim ($msg)",
                     Toast.LENGTH_SHORT
                 ).show()
                 if (success) dialog.dismiss()
             }
+        }
+
+        btnDownloadTxt.setOnClickListener {
+            exportSingleTransactionToTxt(tx)
         }
 
         dialog.show()
