@@ -52,6 +52,17 @@
     return "tx-" + Date.now() + "-" + Math.random().toString(16).slice(2, 10);
   }
 
+  function generateInvoiceNo() {
+    const now = new Date();
+    const pad = function (n) { return String(n).padStart(2, "0"); };
+    const datePart =
+      now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate());
+    const timePart =
+      pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return "INV-" + datePart + "-" + timePart + "-" + rand;
+  }
+
   function getLocalTransactions() {
     if (!hasLocalStore()) return [];
     try {
@@ -353,7 +364,7 @@
 
     return {
       client_tx_id: String((payload && payload.client_tx_id) || generateClientTxId()),
-      invoice_no: String((payload && payload.invoice_no) || "INV-20261227-001"),
+      invoice_no: String((payload && payload.invoice_no) || generateInvoiceNo()),
       cashier: String((payload && payload.cashier) || "Kasir 1"),
       items: items,
       total: typeof (payload && payload.total) === "number" ? payload.total : computedTotal
@@ -536,7 +547,7 @@
         };
       });
       return {
-        invoice_no: invoiceNo || "INV-20261227-001",
+        invoice_no: invoiceNo || generateInvoiceNo(),
         cashier: cashier || "Kasir 1",
         items: items,
         total: getTotal()

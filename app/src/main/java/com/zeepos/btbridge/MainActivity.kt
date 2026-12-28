@@ -259,7 +259,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupPosUi() {
-        binding.etInvoiceNo.setText(DEFAULT_INVOICE_NO)
+        binding.etInvoiceNo.setText(peekNextInvoiceNo())
         binding.etCashier.setText(DEFAULT_CASHIER)
 
         productAdapter = PosProductAdapter(
@@ -487,7 +487,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val invoiceNo = binding.etInvoiceNo.text?.toString()?.trim().orEmpty()
-            .ifEmpty { DEFAULT_INVOICE_NO }
+            .ifEmpty { consumeNextInvoiceNo() }
+        if (invoiceNo == peekNextInvoiceNo()) {
+            consumeNextInvoiceNo()
+        }
         val cashier = binding.etCashier.text?.toString()?.trim().orEmpty()
             .ifEmpty { DEFAULT_CASHIER }
 
@@ -519,6 +522,8 @@ class MainActivity : AppCompatActivity() {
             totalAmount = total,
             clientTxId = clientTxId
         )
+        // Advance invoice number immediately so the next transaction is always unique.
+        binding.etInvoiceNo.setText(peekNextInvoiceNo())
         refreshTransactionsDashboard()
 
         // 2) Continue Bluetooth thermal printing using existing untouched BtBridge RFCOMM logic.
@@ -1019,6 +1024,42 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
+    private fun todayDateKey(): String {
+        return SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+    }
+
+    private fun peekNextInvoiceNo(): String {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val today = todayDateKey()
+        val savedDate = prefs.getString(KEY_INVOICE_DATE, "")
+        val baseSeq = if (savedDate == today) prefs.getInt(KEY_INVOICE_SEQ, 0) + 1 else 1
+        val existingInvoices = transactionStore.getAll().map { it.invoiceNo }.toSet()
+
+        var seq = baseSeq
+        var candidate = formatInvoiceNo(today, seq)
+        while (candidate in existingInvoices) {
+            seq += 1
+            candidate = formatInvoiceNo(today, seq)
+        }
+        return candidate
+    }
+
+    private fun consumeNextInvoiceNo(): String {
+        val today = todayDateKey()
+        val next = peekNextInvoiceNo()
+        val seq = next.substringAfterLast('-').toIntOrNull() ?: 1
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_INVOICE_DATE, today)
+            .putInt(KEY_INVOICE_SEQ, seq)
+            .apply()
+        return next
+    }
+
+    private fun formatInvoiceNo(dateKey: String, seq: Int): String {
+        return String.format(Locale.US, "INV-%s-%03d", dateKey, seq)
+    }
+
     private fun hasBluetoothPermissions(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
@@ -1064,6 +1105,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS_NAME = "zeepos_prefs"
         private const val KEY_TUNNEL_URL = "tunnel_url"
+        private const val KEY_INVOICE_DATE = "invoice_date"
+        private const val KEY_INVOICE_SEQ = "invoice_seq"
         private const val HOOK_ASSET_FILE = "zeepos-bt-hook.js"
         private const val FILTER_ALL = "all"
         private const val PAYMENT_CASH = "Tunai"
@@ -1071,7 +1114,6 @@ class MainActivity : AppCompatActivity() {
         private const val PAYMENT_TRANSFER = "Transfer"
         const val EXTERNAL_DASHBOARD_URL = "http://103.245.39.75:8021/dashboard"
         const val DEFAULT_TUNNEL_URL = "http://103.245.39.75:8021"
-        private const val DEFAULT_INVOICE_NO = "INV-20261227-001"
         private const val DEFAULT_CASHIER = "Kasir 1"
     }
 }
